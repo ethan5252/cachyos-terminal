@@ -1,4 +1,5 @@
 # CachyOS Terminal
+> Notice: This entire project was made with a combination of DeepSeek v4.1 Flash 1017 and 1214. It has been tested on a single device. There will be bugs. You have been warned.
 
 Boots a full **CachyOS Linux** userspace in the stock Android **Linux Terminal** app
 (`com.android.virtualization.terminal`) on the **Surface Go 2 running gbOS86 (`lapis`)**, by
@@ -12,6 +13,8 @@ clobbers it.
 > Tested on: Surface Go 2 running gbOS86 (`lapis`), Android 17 (SDK 37/37.1), gbOS86 build
 > `CL3B.260622.276.R5`, `ro.debuggable=0`, KernelSU root adb, SELinux permissive.
 > Guest kernel is the stock app-supplied Linux 6.12 (`6.12.93-android16`).
+<img width="1920" height="1280" alt="Screenshot_20261215-201151" src="https://github.com/user-attachments/assets/82b0ad7a-2bcd-4888-969f-83bd1a1ccca6" />
+
 
 ---
 
