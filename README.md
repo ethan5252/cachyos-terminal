@@ -150,6 +150,24 @@ The working tree's `scripts/install-module.sh` builds an alternative sparse
 `payload/root_part.img` snapshot from the connected device; `service.sh`
 supports both.
 
+### Magisk compatibility
+
+The release zip is a standard Magisk/KernelSU module (v1.2 adds
+`META-INF/com/google/android/update-binary` + `updater-script`):
+
+* **KernelSU** ignores `META-INF` and uses its built-in installer.
+* **Magisk** (v20.4+) uses the standard `update-binary` (`install_module`),
+  extracts the module to `/data/adb/modules/cachyos-terminal`, runs
+  `customize.sh`, and executes `service.sh` at late_start service as root.
+  `uninstall.sh` is honored the same way.
+* The module scripts contain no KernelSU-only APIs; the gzip decompressor
+  fallback checks `/system/bin/gzip`, then `/data/adb/magisk/busybox`, then
+  `/data/adb/ksu/bin/busybox`.
+* Caveat: the module has only been exercised on KernelSU on this ROM; Magisk
+  compatibility follows from the standard module format and has not been
+  hardware-tested here. On an enforcing-SELinux device the `chcon` call in
+  `service.sh` also needs to be permitted for Magisk's root domain.
+
 ## Quick start (manual install)
 
 Prereqs: rooted adb (KernelSU) on the device, and a CachyOS rootfs image

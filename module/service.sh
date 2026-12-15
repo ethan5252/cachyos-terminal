@@ -55,6 +55,8 @@ if [ ! -s "$P/root_part" ] && [ -f "$MODDIR/payload/root_part.img.gz" ]; then
     log "decompressing payload/root_part.img.gz"
     if [ -x /system/bin/gzip ]; then
         /system/bin/gzip -dc "$MODDIR/payload/root_part.img.gz" > "$P/root_part"
+    elif [ -x /data/adb/magisk/busybox ]; then
+        /data/adb/magisk/busybox gunzip -c "$MODDIR/payload/root_part.img.gz" > "$P/root_part"
     else
         /data/adb/ksu/bin/busybox gunzip -c "$MODDIR/payload/root_part.img.gz" > "$P/root_part"
     fi
