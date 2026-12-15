@@ -1,0 +1,252 @@
+# CachyOS Terminal
+
+Boots a full **CachyOS Linux** userspace in the stock Android **Linux Terminal** app
+(`com.android.virtualization.terminal`) on the **ASUS Googlebook 14 (`lapis`)**, by
+replacing the Debian payload of the app's AVF/crosvm virtual machine. No app
+modification, no APK patching — the stock app is used as-is.
+
+Includes a **KernelSU module** (`cachyos-terminal`) that snapshots the configured
+payload on `/data` and restores it automatically if a Terminal app / APEX update
+clobbers it.
+
+> Tested on: ASUS Googlebook 14 (`lapis`), Android 17 (SDK 37/37.1), gbOS86 build
+> `CL3B.260622.276.R5`, `ro.debuggable=0`, KernelSU root adb, SELinux permissive.
+> Guest kernel is the stock app-supplied Linux 6.12 (`6.12.93-android16`).
+
+---
+
+## How it works
+
+The preinstalled Terminal app is a thin Android front-end around Android's
+Virtualization Framework (AVF / crosvm + KVM). It does **not** embed a Linux
+root filesystem. On every launch it reads a payload directory in its app data:
+
+```
+/data/user/10/com.android.virtualization.terminal/files/linux/
+├── root_part        # raw ext4 filesystem image, attached as /dev/vda1 (label ROOT)
+├── vmlinuz          # guest kernel
+├── initrd.img       # guest initramfs
+├── vm_config.json   # VM definition: params, disks, memory, console mode, ...
+├── cidata.iso       # cloud-init NoCloud seed ISO (user droid, guest services)
+├── build_id         # payload build string (upgrade gate)
+├── cidata.build_id  # seed build id, compared with the APEX asset (upgrade gate)
+└── completed        # install marker — its presence means "installed"
+```
+
+The app stops the VM, edits nothing in the rootfs, and generates the crosvm config
+from `vm_config.json` each launch.
+
+```
+┌──────────────────────────── Android 17 (host) ────────────────────────────┐
+│  com.android.virtualization.terminal (stock APK, user 10)                 │
+│     │                                                                      │
+│     ├─ VirtualizationService (AVF) ── crosvm ── KVM                        │
+│     │        │                                                             │
+│     │        │  payload dir: vmlinuz + initrd.img + root_part + cidata.iso │
+│     │        ▼                                                             │
+│     │   ┌──────────── guest VM (CachyOS userspace, Linux 6.12) ─────────┐  │
+│     │   │ /dev/vda1 = root_part (ext4)   /dev/vdb = cidata.iso         │  │
+│     │   │ systemd → ttyd on /run/ttyd/ttyd.sock                        │  │
+│     │   │ socat VSOCK-LISTEN:7681 → ttyd.sock                           │  │
+│     │   └───────────────────────────────────────────────────────────────┘  │
+│     │                                                                      │
+│     └─ AndroidToVmBridge: 127.0.0.1:<port>  ── vsock 7681 ──► ttyd        │
+│           ▲                                                                │
+│           └─ WebView (ttyd web terminal)  ← the tabbed terminal UI         │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Terminal UI: two paths, use ttyd
+
+* **Serial console** (`"use_virtio_console": true`): the app shows `ConsoleView`,
+  reading the VM's serial console. **Avoid this on this image**: with a getty on
+  `hvc0` and the app's console on `ttyS0`, input/output get mangled (dropped
+  characters, garbled prompts).
+* **ttyd over vsock** (`"use_virtio_console": false`, the config shipped here):
+  the guest runs [`ttyd`](https://github.com/tsl0922/ttyd) on a unix socket,
+  `socat` exposes it on vsock port 7681, and the app bridges a local WebView to
+  it. You get a normal tabbed terminal that drops straight into `droid`'s bash —
+  no login prompt.
+
+### The guest contract (cidata.iso)
+
+The app's `cidata.iso` is a cloud-init NoCloud seed taken from the APEX. Its
+`user-data` creates user **`droid`** (uid 1000, password `droid`, NOPASSWD sudo),
+then mounts `/dev/vdb` and runs `init.sh`, which copies `root_files/` into `/`
+and enables:
+
+* `linux_vm_manager.service` — guest agent (`/usr/bin/linux_vm_manager` + libs)
+* `ttyd_uds.service`, `ttyd_vsock_bridge.path`, `ttyd_vsock_bridge.service`
+* `attach-cidata.service`, `backup_mount.service`, `mnt-shared.automount`
+* `sommelier.service`, `weston` user units, `url_forwarder_wrapper`
+
+The CachyOS image already has all of this pre-baked (the user, the agent binary
+and libs from the seed, the systemd units), so the seed is kept only for
+appearance and for the guest agent.
+
+### Upgrade gates (from the stock APK)
+
+The app decides to reinstall stock Debian if any of these hold:
+
+* `/sdcard/linux/force_upgrade` exists;
+* `build_id` timestamp year < 2026;
+* `cidata.build_id` is missing or differs from the APK asset (`16043602`).
+
+Keep `completed`, `build_id`, `cidata.build_id` and `cidata.iso` untouched when
+swapping `root_part`/`vm_config.json`. Because an app/APEX update can install new
+stock files, the KernelSU module re-applies the payload if the marker file is
+gone.
+
+### What is inside the CachyOS image
+
+* Arch Linux official bootstrap + `pacman -Syu`, with the **CachyOS repo,
+  keyring, mirrorlist and `cachyos-settings`** configured
+  (`/etc/os-release` reads `NAME="CachyOS Linux"`).
+* Guest tools: `cloud-init`, `socat`, `ttyd 1.7.7`, `sudo`, `dbus`, `iproute2`,
+  `iputils`, `e2fsprogs`, `util-linux`, `python`, `ca-certificates`, `nano`,
+  `less`, `procps-ng`, `kmod`, `dhcpcd`, `systemd-networkd` config, `weston` +
+  `xorg-xwayland`.
+* Pre-baked guest agent libs/binaries and systemd units from the app's
+  `cidata.iso`; user `droid` (uid 1000, gid `users`, wheel/video, NOPASSWD sudo).
+* `/etc/fstab`: `/dev/vda1 / ext4 rw,relatime 0 1`.
+* 212 GB ext4 after online `resize2fs` (the app ftruncates `root_part` to the
+  stock 215 GB on launch).
+* Locale `en_GB.UTF-8`, timezone `Europe/London`, DHCP on `enp0s14`.
+
+Note: the kernel is still the stock app kernel (`vmlinuz`/`initrd.img` from the
+Terminal app payload) — this is a CachyOS **userspace**, not a CachyOS kernel.
+
+---
+
+## Quick start (manual install)
+
+Prereqs: rooted adb (KernelSU) on the device, and a CachyOS rootfs image
+(`arch-root_part`, ext4, label `ROOT`, built as described in
+[docs/how-it-works.md](docs/how-it-works.md)).
+
+```sh
+# 1. push payload files & scripts to the device
+adb push arch-root_part /data/local/tmp/
+adb push vm_config.json install-arch.sh /data/local/tmp/
+
+# 2. install from adb (NOT from inside the VM)
+adb shell sh /data/local/tmp/install-arch.sh
+
+# 3. in the Terminal app (or via the ttyd bridge), grow the fs once:
+#    sudo resize2fs /dev/vda1
+```
+
+`install-arch.sh` force-stops the Terminal app, moves the existing `root_part` to
+`root_part.dist-backup`, moves the CachyOS image in, sets owner
+`u10_a205:u10_a205` / mode `0600`, copies `vm_config.json`, keeps
+`cidata.iso`/`completed`/`build_id`, and restarts the app.
+
+Rollback to stock Debian:
+
+```sh
+adb shell sh /data/local/tmp/rollback-arch.sh
+```
+
+---
+
+## KernelSU module
+
+`module/` is a KernelSU module (id `cachyos-terminal`) that protects the install:
+
+* `module.prop` — module metadata.
+* `service.sh` — runs at boot. Waits for user 10's app data dir. If
+  `.cachyos_payload` exists, `root_part` exists, and `vm_config.json` asks for
+  ttyd mode, it exits silently. Otherwise it force-stops the Terminal app,
+  preserves any non-CachyOS `root_part` as `root_part.dist-backup`, restores
+  `payload/root_part.img` (sparse snapshot, ~3 GB physical / 212 GB apparent;
+  takes ~10 s), restores `payload/vm_config.json`, fixes owner/mode using the
+  uid of `cidata.iso`, and creates the marker. Logs to
+  `/data/adb/cachyos-terminal.log` only when it acts.
+* `bin/sparsecopy.c` — small static helper using `SEEK_DATA`/`SEEK_HOLE` for
+  hole-preserving copies (toybox `dd conv=sparse` is rejected on this build).
+  Compiled binary is not committed; `scripts/install-module.sh` builds it.
+* `payload/vm_config.json` — the ttyd-mode VM config (committed).
+* `payload/root_part.img` — **not committed** (multi-GB snapshot). Generated on
+  the device from the installed `root_part` by `scripts/install-module.sh`.
+* `uninstall.sh` — when the module is removed via KernelSU, puts
+  `root_part.dist-backup` (stock Debian) back.
+
+### Install
+
+Connect adb and run:
+
+```sh
+scripts/install-module.sh
+```
+
+This pushes the module files to `/data/adb/modules/cachyos-terminal/`, builds &
+pushes `sparsecopy`, snapshots the current `root_part` into
+`payload/root_part.img`, writes `payload/vm_config.json`, and marks the payload
+installed.
+
+### Test
+
+```sh
+# idempotent path: prints nothing, changes nothing
+adb shell sh /data/adb/modules/cachyos-terminal/service.sh
+
+# restore path: move the marker away to simulate a stock reinstall
+adb shell 'P=/data/user/10/com.android.virtualization.terminal/files/linux; \
+  mv $P/.cachyos_payload /data/local/tmp/marker.bak; \
+  sh /data/adb/modules/cachyos-terminal/service.sh; cat /data/adb/cachyos-terminal.log'
+```
+
+Verified restore takes ~10 s and produces an e2fsck-clean image that boots with
+all guest changes (timezone, locale, network, weston, 212 GB fs) intact.
+
+> Note: the snapshot is a point-in-time copy. If you later install packages
+> inside the guest, an app update restore returns to the snapshot state; re-run
+> `scripts/install-module.sh` (or refresh `payload/root_part.img`) to update it.
+
+---
+
+## Known limitations
+
+* `linux_vm_manager.service` (the injected guest agent) fails with
+  `Failed to set up vsock client with CID 2 and port <guest CID> DEAD_OBJECT`.
+  Terminal/ttyd and everything documented here work without it; host-integration
+  extras (port-forward UI, clipboard) may not.
+* The app injects `hostname=arch` into the guest kernel cmdline, so the hostname
+  stays `arch` regardless of `/etc/hostname`.
+* The app's own custom-image route (`/sdcard/linux/images.tar.gz`) is gated on
+  `Build.isDebuggable()` and is closed on this `user` build — payload swap is the
+  supported path here.
+* Patching the Terminal app inside `com.android.virt` APEX is not possible
+  (signed APEX, read-only `/system`); this repo never modifies the app.
+* Device-specific: paths assume the Terminal app runs as user 10 (this ROM sets
+  `ro.fw.mu.headless_system_user=true`), uid `u10_a205`.
+
+---
+
+## Repository layout
+
+```
+.
+├── README.md
+├── docs/
+│   └── how-it-works.md      # deeper technical notes, payload build & guest contract
+├── module/
+│   ├── module.prop
+│   ├── service.sh
+│   ├── uninstall.sh
+│   ├── bin/sparsecopy.c
+│   └── payload/vm_config.json
+└── scripts/
+    ├── install-module.sh    # build/push module + snapshot device root_part
+    ├── install-payload.sh   # manual payload swap into Terminal app
+    └── rollback-payload.sh  # restore stock Debian root_part
+```
+
+## Acknowledgements
+
+* Guest contract files and the `linux_vm_manager` agent come from the stock
+  Android Terminal app's `cidata.iso` inside `com.android.virt`; the closest open
+  reference sources are AOSP `packages/modules/Virtualization` (`android/TerminalApp`
+  and `vmconfig`).
+* [ttyd](https://github.com/tsl0922/ttyd), [socat](https://github.com/3ndG4me/socat),
+  and the Arch Linux / CachyOS projects.

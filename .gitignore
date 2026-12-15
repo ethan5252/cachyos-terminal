@@ -1,0 +1,5 @@
+# Large sparse payload snapshot (generated on-device by scripts/install-module.sh)
+module/payload/root_part.img
+# Compiled helper binary (built by scripts/install-module.sh)
+module/bin/sparsecopy
+*.log

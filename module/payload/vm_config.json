@@ -1,0 +1,44 @@
+{
+    "name": "arch",
+    "disks": [
+        {
+            "partitions": [
+                {
+                    "label": "ROOT",
+                    "path": "$PAYLOAD_DIR/root_part",
+                    "writable": true,
+                    "guid": "FD202E72-0241-4C3B-953D-FFE506AE6CFC"
+                }
+            ],
+            "writable": true
+        },
+        {
+            "image": "$PAYLOAD_DIR/cidata.iso"
+        }
+    ],
+    "sharedPath": [
+        {
+            "sharedPath": "/storage/emulated"
+        }
+    ],
+    "kernel": "$PAYLOAD_DIR/vmlinuz",
+    "initrd": "$PAYLOAD_DIR/initrd.img",
+    "params": "root=/dev/vda1 rw ds=nocloud console=ttyS0 console=hvc0",
+    "protected": false,
+    "cpu_topology": "match_host",
+    "platform_version": "~1.0",
+    "memory_mib": 4096,
+    "hugepages": false,
+    "debuggable": true,
+    "connect_console": true,
+    "console_out": true,
+    "console_input_device": "hvc0",
+    "network": true,
+    "auto_memory_balloon": true,
+    "gpu": {},
+    "usb_config": {
+        "controller": true
+    },
+    "boot_timeout_secs": 60,
+    "use_virtio_console": false
+}

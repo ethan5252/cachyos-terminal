@@ -1,0 +1,60 @@
+#!/system/bin/sh
+# KernelSU module: restore the CachyOS payload of the stock Linux Terminal app.
+# Runs once per boot; only acts if the payload marker is missing (fresh install
+# or the app/APEX update replaced files/linux with stock Debian).
+
+MODDIR=${0%/*}
+P=/data/user/10/com.android.virtualization.terminal/files/linux
+MARKER="$P/.cachyos_payload"
+LOG=/data/adb/cachyos-terminal.log
+
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
+
+# Wait for CE storage of user 10 (and boot) to be ready.
+i=0
+while [ $i -lt 120 ]; do
+    [ -d "$P" ] && [ -f "$P/cidata.iso" ] && break
+    sleep 1
+    i=$((i+1))
+done
+[ -d "$P" ] || { log "payload dir not present; nothing to do"; exit 0; }
+
+# Already installed and using the ttyd terminal config? Nothing to do.
+if [ -f "$MARKER" ] && [ -f "$P/root_part" ] && grep -q '"use_virtio_console"[[:space:]]*:[[:space:]]*false' "$P/vm_config.json" 2>/dev/null; then
+    exit 0
+fi
+
+log "restoring CachyOS payload into $P"
+am force-stop --user 10 com.android.virtualization.terminal >/dev/null 2>&1
+sleep 2
+
+# Preserve the stock Debian image the first time, otherwise drop the clobbered one.
+if [ -f "$P/root_part" ]; then
+    if [ ! -f "$P/root_part.dist-backup" ]; then
+        mv "$P/root_part" "$P/root_part.dist-backup"
+        log "moved existing root_part -> root_part.dist-backup"
+    else
+        rm -f "$P/root_part"
+    fi
+fi
+
+rm -f "$P/root_part"
+"$MODDIR/bin/sparsecopy" "$MODDIR/payload/root_part.img" "$P/root_part" >/dev/null 2>&1
+if [ ! -f "$P/root_part" ] || [ "$(stat -c %s "$P/root_part" 2>/dev/null)" != "230720274432" ]; then
+    # Fallback: plain byte copy (creates a fully allocated file, still valid).
+    log "sparsecopy failed; falling back to cat"
+    rm -f "$P/root_part"
+    cat "$MODDIR/payload/root_part.img" > "$P/root_part"
+fi
+
+cp -f "$MODDIR/payload/vm_config.json" "$P/vm_config.json"
+
+OWNER="$(stat -c %u:%g "$P/cidata.iso" 2>/dev/null)"
+[ -n "$OWNER" ] || OWNER=1010205:1010205
+chown "$OWNER" "$P/root_part" "$P/vm_config.json" 2>/dev/null
+chmod 600 "$P/root_part" "$P/vm_config.json"
+touch "$P/.cachyos_payload"
+chown "$OWNER" "$P/.cachyos_payload" 2>/dev/null
+chmod 600 "$P/.cachyos_payload"
+sync
+log "CachyOS payload restored ($(ls -l "$P/root_part" | awk '{print $5}') bytes apparent)"

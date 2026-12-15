@@ -1,0 +1,165 @@
+# How it works — technical notes
+
+## 1. The Terminal app and the payload contract
+
+`com.android.virtualization.terminal` (`VmTerminalAppGoogle` fork, v17, inside the
+signed `com.android.virt` APEX) launches a **custom AVF VM** (crosvm, `/dev/kvm`,
+not Microdroid) from:
+
+```
+/data/user/10/com.android.virtualization.terminal/files/linux/
+```
+
+| File | Role |
+|---|---|
+| `root_part` | bare ext4 image, label `ROOT`, attached as `/dev/vda1` |
+| `vmlinuz` | guest kernel (`6.12.93-android16` here) |
+| `initrd.img` | guest initramfs; honors `root=/dev/vda1` |
+| `vm_config.json` | re-read every launch: kernel/initrd/params/disks/memory/GPU/console/network |
+| `cidata.iso` | cloud-init NoCloud seed (10,313,728 bytes, byte-identical to the APEX asset) |
+| `build_id` | `<target>-<build>-<date>` string (upgrade gate) |
+| `cidata.build_id` | seed build id `16043602` (upgrade gate) |
+| `completed` | empty marker; presence = installed |
+| `root_part_backup` | previous rootfs kept by the app on upgrade |
+
+`vm_config.json` schema accepted by both the app and the on-device CLI
+`/apex/com.android.virt/bin/vm run <config.json>`. The app regenerates
+`.../vm/<name>/config.xml` from it on each launch and injects `wayland_bridge=true`,
+`console=ttyS0` and `earlycon` when absent. It also appends `hostname=<vm name>` to
+the guest cmdline.
+
+Ownership: the payload directory belongs to `u10_a205` (uid 1010205), files mode
+`0600`. Use that uid/gid when replacing files.
+
+### Launch log tags (`adb logcat`)
+
+* `VmTerminalApp` — state machine, `VM is running (CID: ...)`, `Parsing VM config`,
+  `Truncated space to: 230720274432 bytes`, terminal address & key.
+* `AndroidToVmBridge` — `Bridge started on 127.0.0.1:<port> (Target VM: <cid>:7681)`,
+  client connect/disconnect.
+* `<vm name>-console` (e.g. `arch-console`) — full serial console output.
+
+## 2. Terminal transports
+
+1. **ttyd over vsock** — `/usr/local/bin/ttyd -i /run/ttyd/ttyd.sock -W … setpriv
+   --reuid=droid --regid=users --init-groups /bin/bash -l`, plus
+   `socat VSOCK-LISTEN:7681,fork,reuseaddr UNIX-CONNECT:/run/ttyd/ttyd.sock`.
+   The app's `AndroidToVmBridge` listens on `127.0.0.1:<port>` and forwards to
+   guest vsock 7681; the WebView loads `http://localhost:<port>/?access_token=<key>`
+   and speaks ttyd's WebSocket protocol.
+   The access token and port appear in logcat:
+   `TerminalAddress(ipAddress=localhost, port=PORT, key=KEY)`.
+   **This is the config shipped here** (`use_virtio_console: false`).
+2. **Serial console** — `use_virtio_console: true` makes the app show `ConsoleView`
+   reading/writing the VM serial port. With a getty on `hvc0` and the app's console
+   on `ttyS0`, input and output get mangled; don't use it. The serial getty is
+   still enabled in the image as a rescue path (`hvc0`, login `droid` / `droid`).
+
+### Driving ttyd from the host (optional)
+
+```sh
+adb forward tcp:18080 tcp:<bridge_port>
+# WebSocket: ws://127.0.0.1:18080/ws?access_token=<key>, subprotocol "tty"
+# 1) send binary {"columns":120,"rows":40}  -> spawns the pty
+# 2) send binary "0" + input
+# 3) send binary "1" + {"columns":..,"rows":..} to resize
+```
+
+`module/`-independent helper: the controller script originally written for this
+workflow is reproducible in ~60 lines of Python (websocket-client). A new
+WebSocket gets its own `bash -l` as `droid`; the app's WebView keeps its own
+session.
+
+## 3. Guest contract from `cidata.iso`
+
+`user-data` (cloud-config):
+
+* creates user `droid` (uid 1000, password `droid`, groups `sudo, video, renderer`,
+  `NOPASSWD` sudo, shell `/bin/bash`; note `no_user_group: true`, gid `users` = 982);
+* writes `/home/droid/.bash_aliases`;
+* `runcmd`: stops ssh, purges `openssh-server` (apt; harmless failure on Arch),
+  mounts `/dev/vdb` at `/mnt/cidata`, runs `/mnt/cidata/init.sh`.
+
+`init.sh` copies `root_files/` into `/` and enables:
+
+| Unit | Purpose |
+|---|---|
+| `attach-cidata.service` | seeds cloud-init config |
+| `backup_mount.service` | backup mount |
+| `mnt-shared.automount` / `mnt-shared.mount` | virtiofs share of Android storage |
+| `ttyd_uds.service` | ttyd on `/run/ttyd/ttyd.sock` |
+| `ttyd_vsock_bridge.path` + `.service` | socat vsock 7681 → ttyd socket |
+| `linux_vm_manager.service` | guest agent (`/usr/bin/linux_vm_manager` + `libbinder*`, `libbase`, etc. in `/usr/lib64`) |
+| `sommelier.service` + user `weston.service`/`weston.socket` | GUI path (Wayland bridge) |
+| `/usr/bin/url_forwarder_wrapper`, `/usr/share/applications/url_forwarder.desktop` | URL forwarding |
+
+`root_files/` also installs `/etc/profile.d/activate_display.sh` and
+`restore-backup.sh`. `activate_display.sh` sources
+`/usr/local/bin/enable_display` on every interactive `droid` shell when
+`wayland_bridge` is in `/proc/cmdline`; that spawns a `systemd-run` login session
+on tty1 and starts the user `weston.service` after 3 s. If `weston` is not
+installed this prints `Job for weston.service failed` on every shell — the image
+ships `weston` + `xorg-xwayland` so it stays quiet and GUI apps can start.
+
+## 4. Building the rootfs
+
+Performed inside the device's own stock Debian VM (or any Arch-capable builder):
+
+1. Arch Linux official bootstrap (`archlinux-bootstrap-x86_64.tar.zst`), chroot,
+   `pacman -Syu`.
+2. Add CachyOS repo + `cachyos-keyring`, `cachyos-mirrorlist`,
+   `cachyos-settings`; install `cloud-init socat ttyd sudo dbus iproute2 iputils
+   e2fsprogs util-linux python ca-certificates nano less procps-ng kmod dhcpcd
+   weston xorg-xwayland`.
+3. Brand `/etc/os-release` and `/etc/lsb-release` as CachyOS Linux.
+4. Copy `cidata.iso`'s `root_files/` (guest agent + libs, systemd units, profile
+   scripts) into the rootfs; create `droid` (uid 1000, gid `users` = 982,
+   wheel/video), set password `droid`, NOPASSWD sudo; enable `ttyd_uds`,
+   `ttyd_vsock_bridge.path`, `linux_vm_manager`, `cloud-init` etc.
+5. `/etc/fstab`: `/dev/vda1 / ext4 rw,relatime 0 1`; kernel params include `rw`
+   (without it logind/cloud-init fail on read-only root).
+6. Build the image: `truncate -s 3G root_part && mkfs.ext4 -L ROOT -d rootfs root_part`.
+7. Guest-side config applied after first boot (or pre-baked): `/etc/systemd/network/20-wired.network`
+   (`[Match] Name=en*` + `[Network] DHCP=yes`), `timedatectl set-timezone Europe/London`,
+   `locale-gen` + `en_GB.UTF-8` in `/etc/locale.conf`, `resize2fs /dev/vda1`.
+
+### Verification performed
+
+* VM boots under the stock app to CachyOS Linux (`/etc/os-release`, uname
+  `6.12.93-android16`), getty on `hvc0`, ttyd listens on `/run/ttyd/ttyd.sock`.
+* ttyd over vsock bridge works; `droid` bash opens without login; `sudo -n true` → ok.
+* After app restart: timezone/locale/network/212 GB root persist; app truncates
+  `root_part` to 230,720,274,432 bytes; `resize2fs /dev/vda1` grows online to
+  212 GB (202 GB free); `pacman -Sy` and `https://cachyos.org` work.
+* KernelSU module: idempotent no-op when installed; simulated stock reinstall
+  (marker removed) restores in ~10 s; restored image is e2fsck-clean (56,643
+  files, 0.1% non-contiguous) and boots with all guest config intact.
+
+## 5. Upgrade & persistence model
+
+* The stock app treats `completed` as "installed"; `build_id`/`cidata.build_id`
+  gates decide whether to reinstall stock files on launch.
+* Keep `cidata.iso`, `completed`, `build_id`, `cidata.build_id` untouched.
+* An app/APEX update that installs newer stock files will overwrite the payload
+  directory; the KernelSU module's `service.sh` detects the missing
+  `.cachyos_payload` marker and restores the snapshot at next boot (or run it
+  manually after the update).
+* The module's snapshot lives at
+  `/data/adb/modules/cachyos-terminal/payload/root_part.img` (sparse, apparent
+  230,720,274,432 bytes, ~3 GB physical). A marker file
+  `/data/user/10/com.android.virtualization.terminal/files/linux/.cachyos_payload`
+  records that the CachyOS payload is installed. `service.sh` logs only when it
+  acts, to `/data/adb/cachyos-terminal.log`.
+
+## 6. Device quirks worth knowing
+
+* No `adb root` on the device — `adb shell` is already uid 0 via KernelSU
+  (`u:r:ksu:s0`), and `adb` over Wi-Fi requires TLS pairing on Android 17:
+  `adb pair <ip>:<pairing-port> <6-digit-code>` (pairing port from
+  `adb mdns services` / `_adb-tls-pairing._tcp`).
+* `/` is read-only erofs from the `super` partition; never try to patch the APEX
+  or `/system` — everything here lives in `/data`.
+* `android.os.Build.isDebuggable()` is false and `Build` is in
+  `/system/etc/preloaded-classes`, so `resetprop ro.debuggable 1` can't open the
+  app's `/sdcard/linux/images.tar.gz` path at runtime.
+* Check disk usage with `du`, not `ls -l`: `root_part` is a sparse 215 GB file.
