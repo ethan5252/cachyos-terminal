@@ -56,5 +56,9 @@ chmod 600 "$P/root_part" "$P/vm_config.json"
 touch "$P/.cachyos_payload"
 chown "$OWNER" "$P/.cachyos_payload" 2>/dev/null
 chmod 600 "$P/.cachyos_payload"
+# Match the stock payload files' SELinux context (including MCS categories) so
+# the app can open root_part/vm_config.json even if SELinux is enforcing.
+CTX="$(stat -c %C "$P/cidata.iso" 2>/dev/null)"
+[ -n "$CTX" ] && chcon "$CTX" "$P/root_part" "$P/vm_config.json" "$P/.cachyos_payload" 2>/dev/null
 sync
 log "CachyOS payload restored ($(ls -l "$P/root_part" | awk '{print $5}') bytes apparent)"

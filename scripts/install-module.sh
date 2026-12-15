@@ -48,6 +48,8 @@ $ADB shell "set -e
   touch $P/.cachyos_payload
   chown \$OWNER $P/.cachyos_payload
   chmod 600 $P/.cachyos_payload
+  CTX=\$(stat -c %C $P/cidata.iso 2>/dev/null)
+  [ -n \"\$CTX\" ] && chcon \"\$CTX\" $P/root_part $P/vm_config.json $P/.cachyos_payload 2>/dev/null || true
   sync
   echo '==> module installed: cachyos-terminal'
 "

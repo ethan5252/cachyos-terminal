@@ -179,7 +179,30 @@ Performed inside the device's own stock Debian VM (or any Arch-capable builder):
   records that the CachyOS payload is installed. `service.sh` logs only when it
   acts, to `/data/adb/cachyos-terminal.log`.
 
-## 6. Device quirks worth knowing
+## 6. SELinux
+
+The guest VM has its own kernel and none of Android's SELinux policy applies
+inside it. On the Android side SELinux is **not inherently required to be
+permissive** for the payload swap, but file contexts matter:
+
+* The stock payload files are labelled
+  `u:object_r:vmlauncher_app_data_file:s0:c205,c256,c522,c768`, matching the
+  app process domain `u:r:vmlauncher_app:s0:c205,c256,c522,c768`. Files moved in
+  from `/data/local/tmp` or created by a root/`ksu` process lose those MCS
+  categories (`…:s0`).
+* Under enforcing that mismatch can break the app's access to `root_part` /
+  `vm_config.json`. The module and install scripts therefore copy the SELinux
+  context from `cidata.iso` onto the installed files
+  (`chcon "$(stat -c %C "$P/cidata.iso")" …`); `restorecon` is *not* a safe
+  substitute here — on this build a dry run wanted to relabel `vm_config.json`
+  to a different category (`c532`) than the app's own context (`c522`).
+* The ROM itself is locked permissive (`androidboot.selinux=permissive
+  gbos_permissive` on the kernel cmdline; `setenforce 1` and writing
+  `/sys/fs/selinux/enforce` leave it at 0), so enforcing behaviour could not be
+  exercised on this device. KernelSU's `su` domain handles the root writes;
+  under enforcing it would also need permission to run `chcon`.
+
+## 7. Device quirks worth knowing
 
 * No `adb root` on the device — `adb shell` is already uid 0 via KernelSU
   (`u:r:ksu:s0`), and `adb` over Wi-Fi requires TLS pairing on Android 17:
