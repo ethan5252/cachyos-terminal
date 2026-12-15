@@ -55,6 +55,34 @@ Ownership: the payload directory belongs to `u10_a205` (uid 1010205), files mode
    on `ttyS0`, input and output get mangled; don't use it. The serial getty is
    still enabled in the image as a rescue path (`hvc0`, login `droid` / `droid`).
 
+### Login shell vs `chsh`
+
+`cidata.iso`'s `root_files` installs `ttyd_uds.service` with a hardcoded command:
+
+```
+ExecStart=/usr/local/bin/ttyd -i /run/ttyd/ttyd.sock -t disableLeaveAlert=true -W \
+  /usr/bin/setpriv --reuid=droid --regid=users --init-groups /bin/bash -l
+Environment=SHELL=/bin/bash
+```
+
+`chsh -s /usr/bin/zsh droid` correctly updates `/etc/passwd` and works for a
+getty/login session, but the app terminal never invokes `login` — ttyd spawns
+`/bin/bash -l` directly. Fix (applied in this image and captured in the module
+snapshot):
+
+* `/usr/local/bin/ttyd-login-shell` resolves `droid`'s login shell from
+  `getent passwd droid` (fallback `/bin/bash`), exports `SHELL`, and execs
+  `setpriv … "$SHELL" -l`.
+* `ttyd_uds.service` `ExecStart` ends with `-W /usr/local/bin/ttyd-login-shell`
+  and no longer sets `Environment=SHELL`.
+* `systemctl daemon-reload && systemctl restart ttyd_uds` — restoring ttyd kills
+  the active terminal connection, which makes the app stop the VM
+  (`VM stopped. reason: 1`), so simply reopen/re-launch the Terminal app after
+  the restart.
+
+Files are in `guest/` at the repo root. Verified: `chsh` to zsh → next app
+terminal session has `SHELL=/usr/bin/zsh`, `ZSH_VERSION=5.9.2`.
+
 ### Driving ttyd from the host (optional)
 
 ```sh

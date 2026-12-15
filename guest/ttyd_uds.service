@@ -1,0 +1,29 @@
+[Unit]
+Description=TTYD Server (UDS Backend)
+
+[Service]
+Type=simple
+WorkingDirectory=/home/droid
+
+# Simulate login environment for droid user
+Environment=HOME=/home/droid
+Environment=USER=droid
+Environment=LOGNAME=droid
+Environment=TERM=xterm-256color
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+
+# Automatic Directory Management
+# Creates /run/ttyd/ owned by root:root before start
+# Deletes it on stop.
+RuntimeDirectory=ttyd
+RuntimeDirectoryMode=0755
+
+# Command: -i binds the socket inside RuntimeDirectory.
+# ttyd-login-shell resolves droid's login shell from /etc/passwd (so chsh works).
+ExecStart=/usr/local/bin/ttyd -i /run/ttyd/ttyd.sock -t disableLeaveAlert=true -W /usr/local/bin/ttyd-login-shell
+
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+#!/bin/sh
+S="$(getent passwd droid | cut -d: -f7)"
+[ -x "$S" ] || S=/bin/bash
+export SHELL="$S"
+exec /usr/bin/setpriv --reuid=droid --regid=users --init-groups "$S" -l

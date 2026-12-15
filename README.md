@@ -65,8 +65,17 @@ from `vm_config.json` each launch.
 * **ttyd over vsock** (`"use_virtio_console": false`, the config shipped here):
   the guest runs [`ttyd`](https://github.com/tsl0922/ttyd) on a unix socket,
   `socat` exposes it on vsock port 7681, and the app bridges a local WebView to
-  it. You get a normal tabbed terminal that drops straight into `droid`'s bash —
+  it. You get a normal tabbed terminal that drops straight into `droid`'s shell —
   no login prompt.
+
+> **`chsh` note:** the stock `ttyd_uds.service` from `cidata.iso` hardcodes
+> `/usr/bin/setpriv … /bin/bash -l` (and exports `SHELL=/bin/bash`), so changing
+> `droid`'s login shell with `chsh` has no effect in the app terminal — only the
+> serial getty/login honors `/etc/passwd`. This image replaces that `ExecStart`
+> with `/usr/local/bin/ttyd-login-shell`, which reads `droid`'s shell from
+> `/etc/passwd` and sets `SHELL` accordingly (see `guest/ttyd-login-shell` and
+> `guest/ttyd_uds.service`). So `sudo chsh -s /usr/bin/zsh droid` takes effect
+> on the next terminal session.
 
 ### The guest contract (cidata.iso)
 
@@ -236,6 +245,9 @@ all guest changes (timezone, locale, network, weston, 212 GB fs) intact.
 │   ├── uninstall.sh
 │   ├── bin/sparsecopy.c
 │   └── payload/vm_config.json
+├── guest/                   # guest-side fixes (ttyd login-shell wrapper + unit)
+│   ├── ttyd-login-shell
+│   └── ttyd_uds.service
 └── scripts/
     ├── install-module.sh    # build/push module + snapshot device root_part
     ├── install-payload.sh   # manual payload swap into Terminal app
