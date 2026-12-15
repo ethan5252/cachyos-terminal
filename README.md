@@ -130,6 +130,25 @@ Terminal app payload) — this is a CachyOS **userspace**, not a CachyOS kernel.
 
 ---
 
+## Install from the GitHub release (KernelSU module zip)
+
+1. Download `cachyos-terminal-v1.1.zip` from the [Releases](../../releases) page
+   (~772 MB — it bundles the CachyOS payload).
+2. In **KernelSU Manager → Modules → Install from storage**, pick the zip, then
+   reboot.
+3. Open the Linux Terminal app. On boot `service.sh` decompressed the bundled
+   `root_part.img.gz` (8 GB ext4 image, ~77 s), backed up stock Debian as
+   `root_part.dist-backup`, installed the ttyd `vm_config.json` and marked the
+   payload. The app truncates the image to 215 GB at launch and the guest's
+   `/etc/fstab` (`x-systemd.growfs`) grows it to 212 GB on boot.
+4. Log in as `droid` / `droid` only for the serial console; the ttyd terminal
+   opens straight into `droid`'s shell.
+
+The release module uses `payload/root_part.img.gz` (compressed 8 GB image).
+The working tree's `scripts/install-module.sh` builds an alternative sparse
+`payload/root_part.img` snapshot from the connected device; `service.sh`
+supports both.
+
 ## Quick start (manual install)
 
 Prereqs: rooted adb (KernelSU) on the device, and a CachyOS rootfs image
@@ -244,6 +263,7 @@ all guest changes (timezone, locale, network, weston, 212 GB fs) intact.
 │   └── how-it-works.md      # deeper technical notes, payload build & guest contract
 ├── module/
 │   ├── module.prop
+│   ├── customize.sh
 │   ├── service.sh
 │   ├── uninstall.sh
 │   ├── bin/sparsecopy.c

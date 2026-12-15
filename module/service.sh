@@ -39,12 +39,29 @@ if [ -f "$P/root_part" ]; then
 fi
 
 rm -f "$P/root_part"
-"$MODDIR/bin/sparsecopy" "$MODDIR/payload/root_part.img" "$P/root_part" >/dev/null 2>&1
-if [ ! -f "$P/root_part" ] || [ "$(stat -c %s "$P/root_part" 2>/dev/null)" != "230720274432" ]; then
-    # Fallback: plain byte copy (creates a fully allocated file, still valid).
-    log "sparsecopy failed; falling back to cat"
-    rm -f "$P/root_part"
-    cat "$MODDIR/payload/root_part.img" > "$P/root_part"
+if [ -f "$MODDIR/payload/root_part.img" ]; then
+    # Local sparse snapshot (built by scripts/install-module.sh)
+    "$MODDIR/bin/sparsecopy" "$MODDIR/payload/root_part.img" "$P/root_part" >/dev/null 2>&1
+    if [ ! -s "$P/root_part" ]; then
+        log "sparsecopy failed; falling back to byte copy"
+        rm -f "$P/root_part"
+        cat "$MODDIR/payload/root_part.img" > "$P/root_part"
+    fi
+fi
+if [ ! -s "$P/root_part" ] && [ -f "$MODDIR/payload/root_part.img.gz" ]; then
+    # Release zip payload: gzip-compressed 8G ext4 image. The app truncates
+    # root_part to 215G on launch and the guest's fstab (x-systemd.growfs)
+    # grows the filesystem to fill it on boot.
+    log "decompressing payload/root_part.img.gz"
+    if [ -x /system/bin/gzip ]; then
+        /system/bin/gzip -dc "$MODDIR/payload/root_part.img.gz" > "$P/root_part"
+    else
+        /data/adb/ksu/bin/busybox gunzip -c "$MODDIR/payload/root_part.img.gz" > "$P/root_part"
+    fi
+fi
+if [ ! -s "$P/root_part" ]; then
+    log "ERROR: no usable payload found in $MODDIR/payload"
+    exit 1
 fi
 
 cp -f "$MODDIR/payload/vm_config.json" "$P/vm_config.json"
@@ -61,4 +78,4 @@ chmod 600 "$P/.cachyos_payload"
 CTX="$(stat -c %C "$P/cidata.iso" 2>/dev/null)"
 [ -n "$CTX" ] && chcon "$CTX" "$P/root_part" "$P/vm_config.json" "$P/.cachyos_payload" 2>/dev/null
 sync
-log "CachyOS payload restored ($(ls -l "$P/root_part" | awk '{print $5}') bytes apparent)"
+log "CachyOS payload restored ($(stat -c %s "$P/root_part") bytes)"

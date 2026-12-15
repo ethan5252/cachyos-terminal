@@ -179,6 +179,31 @@ Performed inside the device's own stock Debian VM (or any Arch-capable builder):
   records that the CachyOS payload is installed. `service.sh` logs only when it
   acts, to `/data/adb/cachyos-terminal.log`.
 
+## 5b. Release zip payload (compressed 8 GB image)
+
+The GitHub release ships a single KernelSU-flashable zip (~772 MB) containing
+`module.prop`, `customize.sh`, `service.sh`, `uninstall.sh`, `bin/sparsecopy`,
+`payload/vm_config.json` and `payload/root_part.img.gz`.
+
+* The rootfs snapshot was shrunk offline to 8 GB with Android's
+  `/system/bin/resize2fs` (fs used ~1.7 GB, 524288 inodes) and gzipped to
+  808,458,599 bytes (sha256
+  `35ba8bbc1df447bbfafc05878c2fb9d6d7c48719c69657c67023964e90eeecf7`).
+* The guest's `/etc/fstab` root entry carries `x-systemd.growfs`, so after the
+  app truncates `root_part` to 230,720,274,432 bytes the guest's
+  `systemd-growfs-root.service` expands the filesystem to 212 GB during boot
+  (verified: shrink to 8 GB → boot → 212 GB, 202-204 GB free).
+* `service.sh` accepts either `payload/root_part.img` (sparse snapshot) or
+  `payload/root_part.img.gz`; for the gz path it decompresses with
+  `/system/bin/gzip -dc` (fallback `/data/adb/ksu/bin/busybox gunzip -c`) into
+  `root_part` (~77 s on device), then fixes owner/mode and SELinux context.
+* Verified on-device with KernelSU's installer:
+  `/data/adb/ksud module install cachyos-terminal-v1.1.zip` extracts and reports
+  "Module installed successfully!"; simulating a clobbered payload (marker
+  removed) restores in 77 s, the restored image is e2fsck-clean
+  (59285/524288 files, 443405/2097152 blocks) and the next boot grows it back to
+  212 GB with zsh, sudo and network intact.
+
 ## 6. SELinux
 
 The guest VM has its own kernel and none of Android's SELinux policy applies
