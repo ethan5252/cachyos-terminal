@@ -1,7 +1,7 @@
 # CachyOS Terminal
 
 Boots a full **CachyOS Linux** userspace in the stock Android **Linux Terminal** app
-(`com.android.virtualization.terminal`) on the **ASUS Googlebook 14 (`lapis`)**, by
+(`com.android.virtualization.terminal`) on the **Surface Go 2 running gbOS86 (`lapis`)**, by
 replacing the Debian payload of the app's AVF/crosvm virtual machine. No app
 modification, no APK patching — the stock app is used as-is.
 
@@ -9,7 +9,7 @@ Includes a **KernelSU module** (`cachyos-terminal`) that snapshots the configure
 payload on `/data` and restores it automatically if a Terminal app / APEX update
 clobbers it.
 
-> Tested on: ASUS Googlebook 14 (`lapis`), Android 17 (SDK 37/37.1), gbOS86 build
+> Tested on: Surface Go 2 running gbOS86 (`lapis`), Android 17 (SDK 37/37.1), gbOS86 build
 > `CL3B.260622.276.R5`, `ro.debuggable=0`, KernelSU root adb, SELinux permissive.
 > Guest kernel is the stock app-supplied Linux 6.12 (`6.12.93-android16`).
 
