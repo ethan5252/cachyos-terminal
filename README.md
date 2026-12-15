@@ -132,7 +132,8 @@ Terminal app payload) — this is a CachyOS **userspace**, not a CachyOS kernel.
 
 ## Install from the GitHub release (KernelSU module zip)
 
-1. Download `cachyos-terminal-v1.1.zip` from the [Releases](../../releases) page
+1. Download `cachyos-terminal-v1.1.zip` from the
+   [Releases page](https://github.com/ethan5252/cachyos-terminal/releases)
    (~772 MB — it bundles the CachyOS payload).
 2. In **KernelSU Manager → Modules → Install from storage**, pick the zip, then
    reboot.
