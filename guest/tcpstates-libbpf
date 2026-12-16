@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Minimal replacement for AOSP's /usr/sbin/tcpstates-libbpf.
+
+Emits tcpstates-style LISTEN/CLOSE events for listening TCP ports by polling
+/proc/net/tcp{,6}. Output is line-buffered and parsed by linux_vm_manager's
+forwarder_guest_launcher (header columns: COMM, LPORT, RPORT, NEWSTATE).
+"""
+import glob
+import os
+import sys
+import time
+
+HEADER = "COMM LPORT RPORT NEWSTATE"
+
+
+def listening_ports():
+    """Return {port: inode} for TCP sockets in LISTEN state."""
+    ports = {}
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path) as f:
+                next(f, None)
+                for line in f:
+                    fields = line.split()
+                    if len(fields) < 10 or fields[3] != "0A":
+                        continue
+                    try:
+                        port = int(fields[1].rsplit(":", 1)[1], 16)
+                        inode = fields[9]
+                    except (ValueError, IndexError):
+                        continue
+                    if port >= 1024:
+                        ports[port] = inode
+        except OSError:
+            pass
+    return ports
+
+
+def comm_for_inodes(wanted):
+    """Resolve socket inodes to process names via /proc/<pid>/fd."""
+    found = {}
+    if not wanted:
+        return found
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        fd_dir = f"/proc/{pid}/fd"
+        try:
+            entries = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in entries:
+            try:
+                target = os.readlink(f"{fd_dir}/{fd}")
+            except OSError:
+                continue
+            if not target.startswith("socket:["):
+                continue
+            inode = target[8:-1]
+            if inode in wanted and inode not in found:
+                try:
+                    with open(f"/proc/{pid}/comm") as f:
+                        found[inode] = (f.read().strip() or "unknown").replace(" ", "_")
+                except OSError:
+                    found[inode] = "unknown"
+                if len(found) == len(wanted):
+                    return found
+    return found
+
+
+def main():
+    out = sys.stdout
+    out.write(HEADER + "\n")
+    out.flush()
+
+    # Seed initial state without emitting events; linux_vm_manager collects
+    # already-open listening TCP ports itself before starting the monitor loop.
+    state = {}
+    current = listening_ports()
+    for port, inode in current.items():
+        state[port] = (inode, "unknown")
+
+    while True:
+        time.sleep(0.5)
+        current = listening_ports()
+        # unchanged fast path
+        if set(current) == set(state) and all(
+            current[p] == state[p][0] for p in current
+        ):
+            continue
+        new_ports = [p for p in current if p not in state]
+        gone_ports = [p for p in state if p not in current]
+        new_com = comm_for_inodes({current[p] for p in new_ports})
+        for port in new_ports:
+            inode = current[port]
+            comm = new_com.get(inode, "unknown")
+            state[port] = (inode, comm)
+            if port != 7681:
+                out.write(f"{comm} {port} 0 LISTEN\n")
+        for port in gone_ports:
+            inode, comm = state.pop(port)
+            if port != 7681:
+                out.write(f"{comm} {port} 0 CLOSE\n")
+        out.flush()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:
+        pass

@@ -138,14 +138,23 @@ Performed inside the device's own stock Debian VM (or any Arch-capable builder):
 2. Add CachyOS repo + `cachyos-keyring`, `cachyos-mirrorlist`,
    `cachyos-settings`; install `cloud-init socat ttyd sudo dbus iproute2 iputils
    e2fsprogs util-linux python ca-certificates nano less procps-ng kmod dhcpcd
-   weston xorg-xwayland`.
+   openssh wl-clipboard weston xorg-xwayland`.
+   - copy `guest/tcpstates-libbpf` to `/usr/sbin/tcpstates-libbpf` (0755) — the
+     stock Debian `/usr/sbin/tcpstates-libbpf` eBPF helper is not packaged on
+     Arch, and `linux_vm_manager` needs it to report active TCP ports to Android.
+   - symlink `/usr/lib/ssh/sftp-server` to `/usr/libexec/openssh/sftp-server`
+     and `/usr/lib/openssh/sftp-server` for app SFTP file access.
 3. Brand `/etc/os-release` and `/etc/lsb-release` as CachyOS Linux.
 4. Copy `cidata.iso`'s `root_files/` (guest agent + libs, systemd units, profile
    scripts) into the rootfs; create `droid` (uid 1000, gid `users` = 982,
    wheel/video), set password `droid`, NOPASSWD sudo; enable `ttyd_uds`,
    `ttyd_vsock_bridge.path`, `linux_vm_manager`, `cloud-init` etc.
 5. `/etc/fstab`: `/dev/vda1 / ext4 rw,relatime 0 1`; kernel params include `rw`
-   (without it logind/cloud-init fail on read-only root).
+   (without it logind/cloud-init fail on read-only root). `vm_config.json` must
+   keep `"name": "debian"`: Android 17 `virtmgr` only starts the host vsock RPC
+   service (`IVirtualMachineService` on port = guest CID) when a raw VM config's
+   name is `debian` or `microdroid`, otherwise `linux_vm_manager` dies with
+   `DEAD_OBJECT` and port forwarding / SFTP / clipboard sync stop working.
 6. Build the image: `truncate -s 3G root_part && mkfs.ext4 -L ROOT -d rootfs root_part`.
 7. Guest-side config applied after first boot (or pre-baked): `/etc/systemd/network/20-wired.network`
    (`[Match] Name=en*` + `[Network] DHCP=yes`), `timedatectl set-timezone Europe/London`,

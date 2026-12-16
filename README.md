@@ -116,10 +116,15 @@ gone.
   (`/etc/os-release` reads `NAME="CachyOS Linux"`).
 * Guest tools: `cloud-init`, `socat`, `ttyd 1.7.7`, `sudo`, `dbus`, `iproute2`,
   `iputils`, `e2fsprogs`, `util-linux`, `python`, `ca-certificates`, `nano`,
-  `less`, `procps-ng`, `kmod`, `dhcpcd`, `systemd-networkd` config, `weston` +
-  `xorg-xwayland`.
+  `less`, `procps-ng`, `kmod`, `dhcpcd`, `openssh`, `wl-clipboard`,
+  `systemd-networkd` config, `weston` + `xorg-xwayland`.
 * Pre-baked guest agent libs/binaries and systemd units from the app's
   `cidata.iso`; user `droid` (uid 1000, gid `users`, wheel/video, NOPASSWD sudo).
+* Host-integration fixes for Android 17: `/usr/sbin/tcpstates-libbpf` (the
+  `guest/tcpstates-libbpf` replacement script — port discovery), and
+  `/usr/libexec/openssh/sftp-server` + `/usr/lib/openssh/sftp-server` symlinks
+  to `/usr/lib/ssh/sftp-server` (app SFTP file access). See "Host integration"
+  below.
 * `/etc/fstab`: `/dev/vda1 / ext4 rw,relatime 0 1`.
 * 212 GB ext4 after online `resize2fs` (the app ftruncates `root_part` to the
   stock 215 GB on launch).
@@ -255,14 +260,50 @@ all guest changes (timezone, locale, network, weston, 212 GB fs) intact.
 
 ---
 
+## Host integration (port forwarding, files, clipboard)
+
+Android 17's `virtmgr` only starts the host vsock RPC service that
+`linux_vm_manager` connects to when the VM config name is `debian` or
+`microdroid`:
+
+```rust
+VirtualMachineConfig::RawConfig(config) =>
+    config.name == "microdroid" || config.name == "debian"
+```
+
+A payload with `"name": "arch"` therefore leaves the agent dead with
+`Failed to set up vsock client with CID 2 and port <guest CID> DEAD_OBJECT`,
+disabling port forwarding, SFTP file access, clipboard sync, URL forwarding and
+storage-balloon reclamation. Keep `"name": "debian"` in `vm_config.json` (the
+guest is still CachyOS; `name` also becomes `hostname=debian`).
+
+With the agent running, two things the stock Debian image ships are still needed
+on CachyOS:
+
+* **Port discovery** — `linux_vm_manager` spawns
+  `/usr/bin/stdbuf -oL /usr/sbin/tcpstates-libbpf`. Install
+  `guest/tcpstates-libbpf` at `/usr/sbin/tcpstates-libbpf` (mode 0755). It polls
+  `/proc/net/tcp{,6}` and emits the `COMM LPORT RPORT NEWSTATE` /
+  `LISTEN|CLOSE` lines that `forwarder_guest_launcher` parses. Without it the
+  host port-forwarding list looks populated (old entries in
+  `PORTS.xml`) but never binds `127.0.0.1:<port>`.
+* **SFTP file access** — run `pacman -S openssh wl-clipboard` and symlink
+  `/usr/lib/ssh/sftp-server` to both `/usr/libexec/openssh/sftp-server` and
+  `/usr/lib/openssh/sftp-server`. `wl-copy` (wl-clipboard) enables agent
+  clipboard sync.
+
+Port forwarding is vsock-based (`127.0.0.1:<port>` on Android → app forwarder
+→ vsock → guest `socat` → guest `127.0.0.1:<port>`); the guest NIC name/NAT does
+not matter.
+
+---
+
 ## Known limitations
 
-* `linux_vm_manager.service` (the injected guest agent) fails with
-  `Failed to set up vsock client with CID 2 and port <guest CID> DEAD_OBJECT`.
-  Terminal/ttyd and everything documented here work without it; host-integration
-  extras (port-forward UI, clipboard) may not.
-* The app injects `hostname=arch` into the guest kernel cmdline, so the hostname
-  stays `arch` regardless of `/etc/hostname`.
+* The app injects `hostname=debian` (from the VM config `name`) into the guest
+  kernel cmdline, so the hostname stays `debian` regardless of `/etc/hostname`.
+  Keep `"name": "debian"` — renaming it to `arch`/`cachyos` breaks host
+  integration (see above).
 * The app's own custom-image route (`/sdcard/linux/images.tar.gz`) is gated on
   `Build.isDebuggable()` and is closed on this `user` build — payload swap is the
   supported path here.
@@ -287,7 +328,8 @@ all guest changes (timezone, locale, network, weston, 212 GB fs) intact.
 │   ├── uninstall.sh
 │   ├── bin/sparsecopy.c
 │   └── payload/vm_config.json
-├── guest/                   # guest-side fixes (ttyd login-shell wrapper + unit)
+├── guest/                   # guest-side fixes
+│   ├── tcpstates-libbpf     # port-discovery helper -> /usr/sbin/tcpstates-libbpf
 │   ├── ttyd-login-shell
 │   └── ttyd_uds.service
 └── scripts/
