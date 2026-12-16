@@ -6,6 +6,8 @@
 MODDIR=${0%/*}
 P=/data/user/10/com.android.virtualization.terminal/files/linux
 MARKER="$P/.cachyos_payload"
+VERSION_FILE="$P/.cachyos_payload_version"
+PAYLOAD_VERSION=v1.3
 LOG=/data/adb/cachyos-terminal.log
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
@@ -19,8 +21,8 @@ while [ $i -lt 120 ]; do
 done
 [ -d "$P" ] || { log "payload dir not present; nothing to do"; exit 0; }
 
-# Already installed and using the ttyd terminal config? Nothing to do.
-if [ -f "$MARKER" ] && [ -f "$P/root_part" ] && grep -q '"use_virtio_console"[[:space:]]*:[[:space:]]*false' "$P/vm_config.json" 2>/dev/null; then
+# Already installed at this payload version and using the ttyd terminal config? Nothing to do.
+if [ -f "$MARKER" ] && [ -f "$P/root_part" ] && grep -q '"use_virtio_console"[[:space:]]*:[[:space:]]*false' "$P/vm_config.json" 2>/dev/null && [ "$(cat "$VERSION_FILE" 2>/dev/null)" = "$PAYLOAD_VERSION" ]; then
     exit 0
 fi
 
@@ -79,5 +81,9 @@ chmod 600 "$P/.cachyos_payload"
 # the app can open root_part/vm_config.json even if SELinux is enforcing.
 CTX="$(stat -c %C "$P/cidata.iso" 2>/dev/null)"
 [ -n "$CTX" ] && chcon "$CTX" "$P/root_part" "$P/vm_config.json" "$P/.cachyos_payload" 2>/dev/null
+echo "$PAYLOAD_VERSION" > "$VERSION_FILE"
+chown "$OWNER" "$VERSION_FILE" 2>/dev/null
+chmod 600 "$VERSION_FILE"
+[ -n "$CTX" ] && chcon "$CTX" "$VERSION_FILE" 2>/dev/null
 sync
 log "CachyOS payload restored ($(stat -c %s "$P/root_part") bytes)"
