@@ -1,6 +1,6 @@
 id=cachyos-terminal
 name=CachyOS Terminal Payload
-version=v1.2
-versionCode=3
+version=v1.3
+versionCode=4
 author=ethan5252
 description=Boots CachyOS in the stock Linux Terminal app and restores the payload if an app/APEX update clobbers it.
