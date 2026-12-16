@@ -5,16 +5,29 @@ Emits tcpstates-style LISTEN/CLOSE events for listening TCP ports by polling
 /proc/net/tcp{,6}. Output is line-buffered and parsed by linux_vm_manager's
 forwarder_guest_launcher (header columns: COMM, LPORT, RPORT, NEWSTATE).
 """
-import glob
 import os
+import re
 import sys
 import time
 
-HEADER = "COMM LPORT RPORT NEWSTATE"
+HEADER = "SKADDR PID COMM LADDR LPORT RADDR RPORT OLDSTATE -> NEWSTATE MS"
+LOG = "/tmp/tcpstates-libbpf.log"
+
+
+def log(msg):
+    try:
+        with open(LOG, "a") as f:
+            f.write(msg + "\n")
+    except OSError:
+        pass
+
+
+def safe_comm(name):
+    name = re.sub(r"[^A-Za-z0-9_.:+-]", "_", (name or "").strip())
+    return name[:15] or "unknown"
 
 
 def listening_ports():
-    """Return {port: inode} for TCP sockets in LISTEN state."""
     ports = {}
     for path in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
@@ -37,7 +50,6 @@ def listening_ports():
 
 
 def comm_for_inodes(wanted):
-    """Resolve socket inodes to process names via /proc/<pid>/fd."""
     found = {}
     if not wanted:
         return found
@@ -60,7 +72,7 @@ def comm_for_inodes(wanted):
             if inode in wanted and inode not in found:
                 try:
                     with open(f"/proc/{pid}/comm") as f:
-                        found[inode] = (f.read().strip() or "unknown").replace(" ", "_")
+                        found[inode] = safe_comm(f.read())
                 except OSError:
                     found[inode] = "unknown"
                 if len(found) == len(wanted):
@@ -72,18 +84,17 @@ def main():
     out = sys.stdout
     out.write(HEADER + "\n")
     out.flush()
+    log("START")
 
-    # Seed initial state without emitting events; linux_vm_manager collects
-    # already-open listening TCP ports itself before starting the monitor loop.
     state = {}
     current = listening_ports()
+    com = comm_for_inodes(set(current.values()))
     for port, inode in current.items():
-        state[port] = (inode, "unknown")
+        state[port] = (inode, com.get(inode, "unknown"))
 
     while True:
         time.sleep(0.5)
         current = listening_ports()
-        # unchanged fast path
         if set(current) == set(state) and all(
             current[p] == state[p][0] for p in current
         ):
@@ -93,14 +104,18 @@ def main():
         new_com = comm_for_inodes({current[p] for p in new_ports})
         for port in new_ports:
             inode = current[port]
-            comm = new_com.get(inode, "unknown")
+            comm = safe_comm(new_com.get(inode, "unknown"))
             state[port] = (inode, comm)
             if port != 7681:
-                out.write(f"{comm} {port} 0 LISTEN\n")
+                line = f"0 0 {comm} 0.0.0.0 {port} 0.0.0.0 0 CLOSE -> LISTEN 0.000"
+                log("EMIT " + line)
+                out.write(line + "\n")
         for port in gone_ports:
             inode, comm = state.pop(port)
             if port != 7681:
-                out.write(f"{comm} {port} 0 CLOSE\n")
+                line = f"0 0 {comm} 0.0.0.0 {port} 0.0.0.0 0 LISTEN -> CLOSE 0.000"
+                log("EMIT " + line)
+                out.write(line + "\n")
         out.flush()
 
 
