@@ -127,6 +127,11 @@ gone.
   `/usr/libexec/openssh/sftp-server` + `/usr/lib/openssh/sftp-server` symlinks
   to `/usr/lib/ssh/sftp-server` (app SFTP file access). See "Host integration"
   below.
+* GUI support: the stock image's `/usr/local/bin/sommelier` Wayland proxy
+  (copied from the stock Debian rootfs), `sommelier.service` enabled for the
+  user, plus `vulkan-swrast`, `vulkan-virtio`, `vulkan-gfxstream`, `vulkan-tools`
+  and `mesa-utils` from the Arch repos (lavapipe/zink path used by
+  `enable_display`).
 * `/etc/fstab`: `/dev/vda1 / ext4 rw,relatime 0 1`.
 * 212 GB ext4 after online `resize2fs` (the app ftruncates `root_part` to the
   stock 215 GB on launch).
@@ -297,6 +302,27 @@ on CachyOS:
 Port forwarding is vsock-based (`127.0.0.1:<port>` on Android → app forwarder
 → vsock → guest `socat` → guest `127.0.0.1:<port>`); the guest NIC name/NAT does
 not matter.
+
+### GUI apps
+
+The stock image displays each Wayland client as its own Android window
+(`.WaylandActivity`) through `/usr/local/bin/sommelier` on
+`$XDG_RUNTIME_DIR/wayland-proxy-0`. On CachyOS:
+
+* copy `/usr/local/bin/sommelier` (3.7 MB, AOSP Rust Wayland proxy) from the
+  stock Debian rootfs (`root_part.dist-backup`) — it depends only on libc, libm,
+  libgcc_s, libdrm, libgbm and libexpat, available from Arch `mesa`/`libdrm`;
+* `pacman -S vulkan-swrast vulkan-virtio vulkan-gfxstream vulkan-tools mesa-utils`
+  — `vulkan-swrast` provides `/usr/share/vulkan/icd.d/lvp_icd.json`, required by
+  `/usr/local/bin/enable_display` (`MESA_LOADER_DRIVER_OVERRIDE=zink`,
+  `VK_ICD_FILENAMES=.../lvp_icd.json`); without it zink/EGL fails;
+* `systemctl --global enable sommelier.service` (unit comes from `cidata.iso`
+  and is conditioned on `wayland_bridge` in the kernel cmdline).
+
+Keep the Terminal app visible/foreground when launching GUI apps: Android blocks
+background starts of `.WaylandActivity` (`BAL_BLOCK`) when the app has no visible
+activity. Verify inside the guest with
+`WAYLAND_DISPLAY=wayland-proxy-0 XDG_RUNTIME_DIR=/run/user/1000 weston-terminal`.
 
 ---
 

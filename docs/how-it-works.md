@@ -138,12 +138,19 @@ Performed inside the device's own stock Debian VM (or any Arch-capable builder):
 2. Add CachyOS repo + `cachyos-keyring`, `cachyos-mirrorlist`,
    `cachyos-settings`; install `cloud-init socat ttyd sudo dbus iproute2 iputils
    e2fsprogs util-linux python ca-certificates nano less procps-ng kmod dhcpcd
-   openssh wl-clipboard weston xorg-xwayland`.
+   openssh wl-clipboard vulkan-swrast vulkan-virtio vulkan-gfxstream vulkan-tools
+   mesa-utils weston xorg-xwayland`.
    - copy `guest/tcpstates-libbpf` to `/usr/sbin/tcpstates-libbpf` (0755) — the
      stock Debian `/usr/sbin/tcpstates-libbpf` eBPF helper is not packaged on
      Arch, and `linux_vm_manager` needs it to report active TCP ports to Android.
    - symlink `/usr/lib/ssh/sftp-server` to `/usr/libexec/openssh/sftp-server`
      and `/usr/lib/openssh/sftp-server` for app SFTP file access.
+   - copy the stock Debian `/usr/local/bin/sommelier` (Wayland proxy, not in
+     cidata `root_files`) into the rootfs and `systemctl --global enable
+     sommelier.service` so Wayland clients get Android windows (`wayland-proxy-0`).
+   - create `/etc/cloud/cloud-init.disabled` so `cloud-init status --wait`
+     returns immediately (cloud-init services are not enabled on this image and
+     apps such as Antigravity wait on it before starting sshd).
 3. Brand `/etc/os-release` and `/etc/lsb-release` as CachyOS Linux.
 4. Copy `cidata.iso`'s `root_files/` (guest agent + libs, systemd units, profile
    scripts) into the rootfs; create `droid` (uid 1000, gid `users` = 982,
