@@ -11,17 +11,6 @@ import sys
 import time
 
 HEADER = "SKADDR PID COMM LADDR LPORT RADDR RPORT OLDSTATE -> NEWSTATE MS"
-LOG = "/tmp/tcpstates-libbpf.log"
-
-
-def log(msg):
-    try:
-        with open(LOG, "a") as f:
-            f.write(msg + "\n")
-    except OSError:
-        pass
-
-
 def safe_comm(name):
     name = re.sub(r"[^A-Za-z0-9_.:+-]", "_", (name or "").strip())
     return name[:15] or "unknown"
@@ -84,7 +73,6 @@ def main():
     out = sys.stdout
     out.write(HEADER + "\n")
     out.flush()
-    log("START")
 
     state = {}
     current = listening_ports()
@@ -108,13 +96,11 @@ def main():
             state[port] = (inode, comm)
             if port != 7681:
                 line = f"0 0 {comm} 0.0.0.0 {port} 0.0.0.0 0 CLOSE -> LISTEN 0.000"
-                log("EMIT " + line)
                 out.write(line + "\n")
         for port in gone_ports:
             inode, comm = state.pop(port)
             if port != 7681:
                 line = f"0 0 {comm} 0.0.0.0 {port} 0.0.0.0 0 LISTEN -> CLOSE 0.000"
-                log("EMIT " + line)
                 out.write(line + "\n")
         out.flush()
 
