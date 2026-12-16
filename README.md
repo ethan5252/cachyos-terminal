@@ -1,6 +1,8 @@
 # CachyOS Terminal
 > Notice: This entire project was made with a combination of DeepSeek v4.1 Flash 1017 and 1214. It has been tested on a single device. There will be bugs. You have been warned.
 
+The goal of this project is to replace the Debian image that the Terminal app uses with a custom one, with full feature parity. At the moment, most things work, like network, terminal shell, port forwarding, files app integration. However, there will be a few small things that don't work. If you find anything thats broken or want to make a suggestion, add an issue and I'll take a look. At the moment, it only works on x86 devices, excluding the Snapdragon based Googlebooks, however I will try and support them soon.
+
 Boots a full **CachyOS Linux** userspace in the stock Android **Linux Terminal** app
 (`com.android.virtualization.terminal`) on the **Surface Go 2 running gbOS86 (`lapis`)**, by
 replacing the Debian payload of the app's AVF/crosvm virtual machine. No app
